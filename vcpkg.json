@@ -1,16 +1,5 @@
 {
     "name": "web-eid-app",
     "dependencies": ["openssl", "gtest"],
-    "builtin-baseline": "e182cb4dd2df2ab02f66a1aabd5f35bbdc9522c7",
-    "vcpkg-configuration": {
-        "registries": [
-            {
-                "kind": "git",
-                "repository": "https://github.com/open-eid/vcpkg-ports",
-                "reference": "vcpkg-registry",
-                "baseline": "10f07d1b2f04f98fce8de4398d0ae98b71e5e8b1",
-                "packages": ["openssl"]
-            }
-        ]
-    }
+    "builtin-baseline": "d7174ea7ca8398c3aa270ce7d8e48470913fd71b"
 }
