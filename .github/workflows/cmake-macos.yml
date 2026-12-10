@@ -27,11 +27,23 @@ jobs:
       with:
         persist-credentials: false
 
+    - name: Runner image version
+      id: image
+      shell: bash
+      run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+
+    - name: Check out vcpkg baseline
+      shell: bash
+      run: |
+        BASELINE=$(jq -r '."builtin-baseline"' vcpkg.json)
+        git -C "$VCPKG_INSTALLATION_ROOT" fetch --quiet origin "$BASELINE"
+        git -C "$VCPKG_INSTALLATION_ROOT" reset --quiet --hard "$BASELINE"
+
     - name: Cache vcpkg
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/vcpkg_cache
-        key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-${{ hashFiles('vcpkg.json') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-${{ hashFiles('vcpkg.json') }}-${{ steps.image.outputs.version }}
 
     - name: Configure CMake
       env:
