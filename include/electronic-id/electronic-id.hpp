@@ -5,7 +5,10 @@
 
 #include "enums.hpp"
 
+#include <exception>
+#include <functional>
 #include <set>
+#include <stop_token>
 
 namespace electronic_id
 {
@@ -97,9 +100,14 @@ protected:
  * not supported. */
 ElectronicID::ptr getElectronicID(const pcsc_cpp::Reader& reader);
 
+using Cards = std::vector<ElectronicID::ptr>;
+
 /** Automatic card selection that either returns a vector of electronic ID pointers with available
  * supported cards or throws AutoSelectFailed. */
-std::vector<ElectronicID::ptr> availableSupportedCards();
+Cards availableSupportedCards();
+
+/** Cancellation returns an empty list. Returning false from onError rethrows the exception. */
+Cards waitForCards(std::stop_token stop, const std::function<bool(std::exception_ptr)>& onError);
 
 /** Base class for fatal errors in parameters or environment conditions that do not allow retrying.
  */

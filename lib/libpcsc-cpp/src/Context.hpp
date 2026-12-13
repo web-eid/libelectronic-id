@@ -40,6 +40,10 @@ public:
 
     SCARDCONTEXT handle() const { return contextHandle; }
 
+    void listReaders(string_t& names) const;
+    void getReaderStates(const string_t& names, std::vector<SCARD_READERSTATE>& states,
+                         bool monitor = false) const;
+
 private:
     SCARDCONTEXT contextHandle = 0;
 };

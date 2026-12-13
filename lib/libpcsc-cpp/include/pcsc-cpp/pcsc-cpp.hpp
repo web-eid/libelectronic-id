@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -104,7 +105,7 @@ struct ResponseApdu
 /**
  * Struct that wraps command APDUs.
  *
- * See for example http://cardwerk.com/iso-7816-smart-card-standard/ for a good overview of the
+ * See for example https://cardwerk.com/iso-7816-smart-card-standard/ for a good overview of the
  * ISO 7816 part 4 standard that defines command APDUs.
  */
 struct CommandApdu
@@ -331,6 +332,22 @@ private:
  * @throw ScardError, SystemError
  */
 std::vector<Reader> listReaders();
+
+/** Each readers() call refreshes the snapshot used by waitForChange(). */
+class ReaderMonitor
+{
+public:
+    ReaderMonitor();
+    ~ReaderMonitor() noexcept;
+    PCSC_CPP_DISABLE_COPY_MOVE(ReaderMonitor);
+
+    std::vector<Reader> readers();
+    void waitForChange(std::stop_token stop);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
 
 // Errors.
 
