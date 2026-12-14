@@ -5,84 +5,139 @@
 
 #include "Context.hpp"
 
-#include <algorithm>
-#include <map>
 #include <memory>
+#include <span>
 
-namespace
-{
-
-using namespace pcsc_cpp;
-
-inline DWORD updateReaderNamesBuffer(const SCARDCONTEXT ctx, string_t::value_type* buffer,
-                                     const DWORD bufferLength = 0)
-{
-    auto bufferLengthOut = bufferLength;
-    SCard(ListReaders, ctx, nullptr, buffer, &bufferLengthOut);
-    return bufferLengthOut;
-}
-
-std::vector<SCARD_READERSTATE> getReaderStates(const SCARDCONTEXT ctx, const string_t& readerNames)
-{
-    auto readerStates = std::vector<SCARD_READERSTATE> {};
-    // Reader names are \0 separated and end with double \0.
-    for (const auto* name = readerNames.c_str(); *name;
-         name += string_t::traits_type::length(name) + 1) {
-        readerStates.push_back({name,
-                                nullptr,
-                                SCARD_STATE_UNAWARE,
-                                SCARD_STATE_UNAWARE,
-                                0,
-                                {
-                                    0,
-                                }});
-    }
-
-    if (readerStates.empty())
-        return readerStates;
-
-    SCard(GetStatusChange, ctx, 0U, readerStates.data(), DWORD(readerStates.size()));
-
-    return readerStates;
-}
-
-string_t populateReaderNames(const SCARDCONTEXT ctx)
-{
-    // Buffer length is in characters, not bytes.
-    const auto bufferLength = updateReaderNamesBuffer(ctx, nullptr);
-
-    auto readerNames = string_t(bufferLength, 0);
-
-    // The returned buffer length is no longer useful, ignore it.
-    updateReaderNamesBuffer(ctx, readerNames.data(), bufferLength);
-
-    return readerNames;
-}
-
-} // anonymous namespace
+#ifdef __APPLE__
+#include <chrono>
+#include <semaphore>
+#endif
 
 namespace pcsc_cpp
 {
 
+static std::vector<Reader> makeReaders(const ContextPtr& ctx,
+                                       std::span<const SCARD_READERSTATE> states)
+{
+    std::vector<Reader> readers;
+    readers.reserve(states.size());
+    for (const auto& state : states) {
+        readers.emplace_back(ctx, state.szReader,
+                             byte_vector(state.rgbAtr, state.rgbAtr + state.cbAtr),
+                             bool(state.dwEventState & SCARD_STATE_PRESENT));
+    }
+    return readers;
+}
+
+struct ReaderMonitor::Impl
+{
+    ContextPtr context = std::make_shared<Context>();
+    string_t names;
+    std::vector<SCARD_READERSTATE> states;
+#ifdef __APPLE__
+    std::counting_semaphore<> cancelled {0};
+#endif
+    string_t currentNames;
+
+    bool readersChanged()
+    {
+        // The snapshot's szReader pointers refer to names until the next refresh.
+        context->listReaders(currentNames);
+        return currentNames != names;
+    }
+};
+
+ReaderMonitor::ReaderMonitor() = default;
+ReaderMonitor::~ReaderMonitor() noexcept = default;
+
+std::vector<Reader> ReaderMonitor::readers()
+try {
+    if (!impl)
+        impl = std::make_unique<Impl>();
+
+    impl->context->listReaders(impl->names);
+    impl->context->getReaderStates(impl->names, impl->states, true);
+    for (auto& state : impl->states) {
+        state.dwCurrentState = state.dwEventState & ~SCARD_STATE_CHANGED;
+    }
+
+    std::span<const SCARD_READERSTATE> states = impl->states;
+#ifndef __APPLE__
+    // The PnP notification reader is only used for waiting.
+    states = states.subspan(1);
+#endif
+    return makeReaders(impl->context, states);
+} catch (const ScardError&) {
+    impl.reset();
+    throw;
+}
+
+void ReaderMonitor::waitForChange(std::stop_token stop)
+try {
+    if (stop.stop_requested())
+        return;
+    if (!impl)
+        readers();
+
+#ifndef __APPLE__
+    // The PnP snapshot may already include a change since the readers were listed.
+    if (impl->readersChanged())
+        return;
+#endif
+    std::stop_callback cancelWait(stop, [this] {
+#ifdef __APPLE__
+        if (impl->states.empty()) {
+            impl->cancelled.release();
+            return;
+        }
+#endif
+        SCardCancel(impl->context->handle());
+    });
+    constexpr DWORD timeoutMs = 1000;
+    while (!stop.stop_requested()) {
+#ifdef __APPLE__
+        // Without a PnP reader there is nothing for SCardGetStatusChange to wait on.
+        if (impl->states.empty()) {
+            if (impl->cancelled.try_acquire_for(std::chrono::milliseconds(timeoutMs))
+                || impl->readersChanged())
+                return;
+            continue;
+        }
+#endif
+        const LONG result = SCardGetStatusChange(impl->context->handle(), timeoutMs,
+                                                 impl->states.data(), DWORD(impl->states.size()));
+        switch (result) {
+        case LONG(SCARD_E_TIMEOUT):
+#ifdef __APPLE__
+            // Apple PC/SC has no PnP reader. Check for newly attached readers on timeout.
+            if (impl->readersChanged())
+                return;
+#endif
+            continue;
+        case SCARD_S_SUCCESS:
+        case LONG(SCARD_E_CANCELLED):
+            return;
+        default:
+            throw ScardError("SCardGetStatusChange failed: " + int2hexstr(result));
+        }
+    }
+} catch (const ScardError&) {
+    impl.reset();
+    throw;
+}
+
 std::vector<Reader> listReaders()
 {
     auto ctx = std::make_shared<Context>();
-    std::vector<Reader> readers;
-
     try {
-        auto readerNames = populateReaderNames(ctx->handle());
-        auto readerStates = getReaderStates(ctx->handle(), readerNames);
-        readers.reserve(readerStates.size());
-        for (const auto& readerState : readerStates) {
-            readers.push_back(
-                {ctx, readerState.szReader,
-                 byte_vector {std::begin(readerState.rgbAtr),
-                              std::next(std::begin(readerState.rgbAtr), readerState.cbAtr)},
-                 bool(readerState.dwEventState & SCARD_STATE_PRESENT)});
-        }
+        string_t names;
+        std::vector<SCARD_READERSTATE> states;
+        ctx->listReaders(names);
+        ctx->getReaderStates(names, states);
+        return makeReaders(ctx, states);
     } catch (const ScardNoReadersError& /* e */) {
+        return {};
     }
-    return readers;
 }
 
 } // namespace pcsc_cpp

@@ -15,14 +15,27 @@ requires the corresponding PKCS#11 module to be installed.
 
 ## Usage
 
-Example how to automatically select and connect to a supported eID card, and
-read the authentication certificate:
+Use `availableSupportedCards()` to get the supported cards currently connected.
+It throws `AutoSelectFailed` if no supported card is available. To read the
+authentication certificate from the first card:
 
-    const auto cardInfo = autoSelectSupportedCard();
-    std::cout << "Reader " << cardInfo->reader().name << " has supported card "
-                    << cardInfo->eid().name();
+    const auto card = electronic_id::availableSupportedCards().front();
+    const auto certificate = card->getCertificate(electronic_id::CertificateType::AUTHENTICATION);
 
-    const auto certificateBytes = cardInfo->eid().getCertificate(CertificateType::AUTHENTICATION);
+Use `waitForCards()` on a worker thread to wait for a supported card. Pass the
+worker's `std::stop_token` as `stopToken`. Cancellation returns an empty list.
+The callback returns `true` to retry or `false` to rethrow the exception.
+This example waits for a supported card and propagates service failures.
+
+    const auto cards = electronic_id::waitForCards(stopToken, [](std::exception_ptr error) {
+        try {
+            std::rethrow_exception(error);
+        } catch (const electronic_id::AutoSelectFailed&) {
+            return true;
+        } catch (...) {
+            return false;
+        }
+    });
 
 See more examples in [tests](tests).
 

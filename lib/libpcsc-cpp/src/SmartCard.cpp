@@ -142,13 +142,13 @@ public:
         data->bTimerOut2 = PIN_PAD_PIN_ENTRY_TIMEOUT;
         data->bmFormatString =
             FormatASCII | AlignLeft | uint8_t(PINFrameOffset << 4) | PINFrameOffsetUnitBits;
-        data->bmPINBlockString = PINLengthNone << 5 | PINFrameSizeAuto;
+        data->bmPINBlockString = PINLengthNone | PINFrameSizeAuto;
         data->bmPINLengthFormat = PINLengthOffsetUnitBits | PINLengthOffset;
         data->wPINMaxExtraDigit = uint16_t(minlen << 8) | 12;
         data->bEntryValidationCondition = ValidOnKeyPressed;
         data->bNumberMessage = CCIDDefaultInvitationMessage;
         data->wLangId = lang;
-        data->bMsgIndex = NoInvitationMessage;
+        data->bMsgIndex = 0;
         data->ulDataLength = uint32_t(d.size());
         std::copy(d.cbegin(), d.cend(), cmd.begin() + sizeof(PIN_VERIFY_STRUCTURE));
 
